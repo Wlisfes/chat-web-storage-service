@@ -79,6 +79,40 @@ export function buildStorageCheckUrl(downloadUrl: string): string {
     return `${StorageConst.STORAGE_KKFILEVIEW_PREVIEW_URL}?url=${encodeURIComponent(base64)}`
 }
 
+/** 下载文件名追加的时间后缀格式：YYYYMMDDHHmmss（24 小时制紧凑串，如 20261227191046），保证每次下载名唯一，避免浏览器自动加 (1)(2) 副本。 */
+export function formatStorageDownloadTime(value: Date | string | number = Date.now()): string {
+    return moment(value).format('YYYYMMDDHHmmss')
+}
+
+/**
+ * 把原始文件名拼成下载预签名的 ResponseContentDisposition，让浏览器下载时使用原始文件名而不是对象键里的随机 UUID。
+ *
+ * 对象键是「目录/随机UUID.扩展名」，Garage 默认下载名即该 UUID；通过 S3 的 response-content-disposition
+ * 参数回传 attachment 文件名，浏览器会优先采用服务端给出的文件名，从而让 <a download> 不必跨域或依赖标签属性。
+ * 文件名在扩展名前追加下载时间后缀（`文件名_YYYYMMDDHHmmss.扩展名`）：本地已有同名文件时，
+ * 浏览器不再自动改名成「(1)」副本，而是落到带时间戳的新文件。
+ * 中文等非 ASCII 文件名按 RFC 5987 使用 filename*（UTF-8 百分号编码），旧式 filename 给出 ASCII 兜底；
+ * 文件名里的反斜杠、引号、分号、换行等会破坏响应头的字符先剔除，并限制长度避免响应头过大。
+ */
+export function buildStorageDownloadDisposition(
+    fileName: string | undefined,
+    time: Date | string | number = Date.now()
+): string | undefined {
+    const baseName = (fileName ?? '').split(/[\\/]/).pop() ?? ''
+    const cleaned = baseName
+        .replace(/[\u0000-\u001f\u007f"\\;]/g, '')
+        .trim()
+        .slice(0, 255)
+    if (!cleaned) return undefined
+    const dotIndex = cleaned.lastIndexOf('.')
+    const rawName = dotIndex > 0 ? cleaned.slice(0, dotIndex) : cleaned
+    const extension = dotIndex > 0 ? cleaned.slice(dotIndex) : ''
+    const suffixed = `${rawName}_${formatStorageDownloadTime(time)}${extension}`
+    const fallback = suffixed.replace(/[^\x20-\x7e]/g, '_').replace(/[()]/g, '')
+    const encoded = encodeURIComponent(suffixed).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+    return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`
+}
+
 /** 去掉文件名里的扩展名；没有扩展名（或只有前导点）时原样返回。 */
 export function stripFileExtension(name: string): string {
     const dotIndex = name.lastIndexOf('.')
