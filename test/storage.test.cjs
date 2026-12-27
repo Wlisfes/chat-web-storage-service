@@ -96,6 +96,38 @@ test('presign and object metadata return yyyy-MM-dd HH:mm:ss times', async () =>
     signed.destroy()
 })
 
+test('download presign carries the original file name plus time suffix as response-content-disposition', async () => {
+    const { buildStorageDownloadDisposition, formatStorageDownloadTime } = utils
+    const signed = options.createStorageGarageClient(config, config.publicEndpoint)
+    try {
+        const service = new utils.StorageUtilsService({ send: async () => ({}) }, signed, config)
+        // 固定时间点，断言后缀是 YYYYMMDDHHmmss 紧凑串（无分隔符）且拼在扩展名前。
+        const fixed = new Date('2026-12-27T11:10:46.000Z')
+        assert.match(formatStorageDownloadTime(fixed), /^2026\d{2}\d{2}\d{6}$/)
+        const disposition = buildStorageDownloadDisposition('1000条86方向号码文件.xlsx', fixed)
+        assert.equal(disposition.startsWith('attachment; filename="'), true)
+        assert.equal(disposition.includes("filename*=UTF-8''"), true)
+        assert.equal(disposition.includes('\n'), false)
+        // 后缀必须落在扩展名之前，且格式为 _YYYYMMDDHHmmss。
+        const encodedSuffix = `_${formatStorageDownloadTime(fixed)}.xlsx`
+        assert.equal(disposition.includes(encodeURIComponent(encodedSuffix)), true)
+        assert.equal(disposition.includes('_%20.xlsx'), false)
+        assert.equal(buildStorageDownloadDisposition('', fixed), undefined)
+        assert.equal(buildStorageDownloadDisposition(undefined, fixed), undefined)
+        assert.equal(buildStorageDownloadDisposition('a;b"c\\d.xlsx', fixed).includes(';b'), false)
+
+        const presigned = await service.presign('GET', {
+            key: 'sms/sheet/680b5a6e-6054-42ea-a3f7-e9032630471b.xlsx',
+            responseContentDisposition: disposition
+        })
+        const query = new URL(presigned.url).searchParams
+        // 中文文件名在签名 URL 中按 GARAGE 的 response-content-disposition 查询参数原样透传。
+        assert.equal(query.get('response-content-disposition'), disposition)
+    } finally {
+        signed.destroy()
+    }
+})
+
 test('missing credentials are rejected before creating a client', () => {
     assert.equal(messageOf(() => options.createStorageGarageClient({ ...config, accessKeyId: '', secretAccessKey: '' })).length > 0, true)
     assert.equal(messageOf(() => options.createStorageGarageClient({ ...config, forcePathStyle: false })).length > 0, true)

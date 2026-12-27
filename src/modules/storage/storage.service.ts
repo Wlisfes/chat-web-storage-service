@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { DataBaseService } from '@wlisfes/chat-web-base-schema/database'
-import { StorageUtilsService, stripFileExtension } from '@/modules/storage/storage.utils.service'
+import { buildStorageDownloadDisposition, StorageUtilsService, stripFileExtension } from '@/modules/storage/storage.utils.service'
 import { StorageFileUtilsService } from '@/modules/storage/storage-file.utils.service'
 import * as StorageConst from '@/modules/storage/storage.constants'
 import type * as Schema from '@wlisfes/chat-web-base-schema/chat-web-storage-mysql'
@@ -33,7 +33,11 @@ export class StorageService {
     public async resolveObject(input: StorageDto.StorageFileIdRequestDto): Promise<StorageDto.StorageObjectResolveResponseDto | undefined> {
         const record = await this.storageFileUtilsService.findByFileId(input.fileId)
         if (!record) return undefined
-        const download = await this.storageUtilsService.presign('GET', { key: record.fileKey })
+        // 下载预签名带上原始文件名：对象键是随机 UUID，不带 disposition 时浏览器保存的就是 UUID 文件名。
+        const download = await this.storageUtilsService.presign('GET', {
+            key: record.fileKey,
+            responseContentDisposition: buildStorageDownloadDisposition(record.fileName)
+        })
         return {
             ...this.buildFileInfo(record),
             fileUrl: download.url,

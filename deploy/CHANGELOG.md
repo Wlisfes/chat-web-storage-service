@@ -77,3 +77,10 @@
 - 变更内容：`buildStorageCheckUrl` 去掉对目标地址的 encodeURIComponent 预处理，改为原始地址直接 Base64 后再 encodeURIComponent 拼进 `?url=`。原三步编码在 kkFileView 4.4.0 下会被 TrustHostFilter 把编码串里的 `%2F` 当成路径分隔符、域名解析为空并抛 NullPointerException 返回 500（实测）；直接 Base64 原始地址可正常进入 `officeweb.ftl` 的 LuckySheet 预览。`test/storage.test.cjs` 同步更新断言。
 - 机器侧操作：升级 kkFileView 到 4.4.0（`chat-web-kkfileview`，`forcemeter/kkfileview:v4.4.0`），并重新部署 storage 服务使 checkUrl 生效。
 - 验证命令：`yarn test`（32 项）；部署后调用 `/storage/presign/download`，用返回 `checkUrl` 打开应返回 title 为「<文件名>预览」的 LuckySheet 页面（含 `luckysheet.umd.js`）。
+
+## 2026-12-27（更新）：下载文件名带 `_YYYYMMDDHHmmss` 紧凑时间后缀（response-content-disposition）
+
+- 变更内容：`storage.utils.service.ts` 新增 `formatStorageDownloadTime`（`YYYYMMDDHHmmss`，24 小时制无分隔符，如 `20261227191046`，用 moment 本地时区）与 `buildStorageDownloadDisposition(fileName, time)`，按 RFC 5987 拼 `attachment; filename="…"; filename*=UTF-8''…`；文件名在扩展名前追加下载时间后缀（`5w条86方向号码文件_20261227191046.xlsx`），保证每次下载名唯一，避免本地已有同名文件时浏览器自动加 `(1)(2)` 副本。`StorageService.resolveObject` 把 `record.fileName` 传给 `presign('GET', { key, responseContentDisposition })`，预签名 URL 增加 `response-content-disposition` 查询参数；浏览器下载来自 Garage 的签名地址时优先采用该文件名，而不是对象键里的随机 UUID。`test/storage.test.cjs` 新增 1 项断言。
+- 机器侧操作：重新部署 storage 服务即可，无需数据库或 Nacos 变更。
+- 验证命令：`yarn test`（32 项）；部署后下载号码文件，浏览器保存的文件名应为「原始文件名_YYYYMMDDHHmmss.扩展名」。注意：Range 分片下载（如视频断点续传）场景 Garage 可能回 400 让浏览器整文件下载；`uploadObject` 返回的 `fileUrl` 仍为无 disposition 的签名地址。
+- 回滚方法：还原 `storage.service.ts` 的 `resolveObject` 中 `responseContentDisposition` 传参并回滚镜像。
